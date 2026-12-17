@@ -78,6 +78,8 @@ const feedbackCorrectionText = ref("");
 const feedbackStatus = ref("");
 const isSubmittingFeedback = ref(false);
 const showExecutionDetails = ref(false);
+const copiedKey = ref("");
+let copyResetTimer: ReturnType<typeof setTimeout> | null = null;
 const agentPhase = ref("");
 const agentProgressSteps = ref<AgentProgressEvent[]>([]);
 const taskRecords = ref<AgentTaskSummary[]>([]);
@@ -449,6 +451,32 @@ function stopAgentProgress(): void {
   agentPhase.value = "";
 }
 
+async function copyText(key: string, text: string): Promise<void> {
+  if (!text) return;
+  try {
+    if (navigator.clipboard && window.isSecureContext) {
+      await navigator.clipboard.writeText(text);
+    } else {
+      const textarea = document.createElement("textarea");
+      textarea.value = text;
+      textarea.setAttribute("readonly", "true");
+      textarea.style.position = "fixed";
+      textarea.style.opacity = "0";
+      document.body.appendChild(textarea);
+      textarea.select();
+      document.execCommand("copy");
+      document.body.removeChild(textarea);
+    }
+    copiedKey.value = key;
+    if (copyResetTimer) clearTimeout(copyResetTimer);
+    copyResetTimer = setTimeout(() => {
+      if (copiedKey.value === key) copiedKey.value = "";
+    }, 1450);
+  } catch {
+    copiedKey.value = "";
+  }
+}
+
 async function loadTaskRecords(): Promise<void> {
   if (isLoadingTasks.value) return;
   isLoadingTasks.value = true;
@@ -470,6 +498,9 @@ async function loadTaskRecords(): Promise<void> {
       selectedTask.value = null;
     }
     backendHealth.value = "online";
+    if (!selectedTask.value && response.items.length > 0) {
+      await openTaskRecord(response.items[0].task_id);
+    }
   } catch (error) {
     taskLoadError.value = readableError(error);
     backendHealth.value = "offline";
@@ -912,135 +943,165 @@ onMounted(async () => {
 </script>
 
 <template>
-  <main class="page-shell">
-    <section class="hero-card">
-      <div class="brand-row">
-        <p class="eyebrow">DevSage · 研发知识平台</p>
-        <span class="phase-badge">DevMind 个人模式 · Agentic RAG</span>
+  <main v-if="requiresLogin" class="login-shell">
+    <form class="login-card" @submit.prevent="submitLogin">
+      <div class="login-card-heading">
+        <span class="eyebrow">DEVSAGE · SECURE ACCESS</span>
+        <strong>正式身份认证</strong>
       </div>
-      <h1>DevMind 研发助手</h1>
-      <p class="summary">
-        DevSage 提供项目、索引、权限、任务和评测基础；当前通过 DevMind 个人模式检索 Obsidian、项目文档、代码、Git 和 Issue，返回带引用的技术答案和可执行的排查报告。
-      </p>
+      <p>当前后端已开启 Bearer Token 认证，登录后才能访问项目和检索能力。</p>
+      <label class="field-label">
+        用户名
+        <input v-model="loginUsername" autocomplete="username" aria-label="用户名" required :disabled="isLoggingIn" />
+      </label>
+      <label class="field-label">
+        密码
+        <input v-model="loginPassword" type="password" autocomplete="current-password" aria-label="密码" required :disabled="isLoggingIn" />
+      </label>
+      <button type="submit" class="primary-button" :disabled="isLoggingIn">{{ isLoggingIn ? "登录中…" : "登录" }}</button>
+      <small v-if="loginStatus" class="writeback-status" role="status" aria-live="polite">{{ loginStatus }}</small>
+    </form>
+  </main>
 
-      <form v-if="requiresLogin" class="login-card" @submit.prevent="submitLogin">
-        <div class="login-card-heading">
-          <span class="eyebrow">SECURE ACCESS</span>
-          <strong>正式身份认证</strong>
+  <div v-else class="rd-app">
+    <aside class="rd-side" aria-label="DevSage 平台导航">
+      <div class="rd-brand">
+        <span class="rd-brand-mark" aria-hidden="true">
+          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M4 6.5A2.5 2.5 0 0 1 6.5 4H12v16H6.5A2.5 2.5 0 0 1 4 17.5Z" />
+            <path d="M20 6.5A2.5 2.5 0 0 0 17.5 4H12v16h5.5a2.5 2.5 0 0 0 2.5-2.5Z" />
+          </svg>
+        </span>
+        <div class="rd-brand-text">
+          <strong>DevSage</strong>
+          <small>DevMind 个人模式</small>
         </div>
-        <p>当前后端已开启 Bearer Token 认证，登录后才能访问项目和检索能力。</p>
-        <label class="field-label">
-          用户名
-          <input v-model="loginUsername" autocomplete="username" aria-label="用户名" required :disabled="isLoggingIn" />
-        </label>
-        <label class="field-label">
-          密码
-          <input v-model="loginPassword" type="password" autocomplete="current-password" aria-label="密码" required :disabled="isLoggingIn" />
-        </label>
-        <button type="submit" :disabled="isLoggingIn">{{ isLoggingIn ? "登录中…" : "登录" }}</button>
-        <small v-if="loginStatus" class="writeback-status" role="status" aria-live="polite">{{ loginStatus }}</small>
-      </form>
-
-      <div v-if="!requiresLogin" class="workspace-layout">
-        <aside class="workspace-sidebar" aria-label="DevSage 平台导航">
-          <div class="workspace-sidebar-heading">
-            <span class="eyebrow">DEVSAGE PLATFORM</span>
-            <strong>DevSage 工作台</strong>
-            <small>当前应用：DevMind 个人模式</small>
-          </div>
-          <nav class="workspace-nav" aria-label="工作台页面">
-            <button
-              v-for="view in workspaceViews"
-              :key="view.id"
-              type="button"
-              :class="{ active: activeView === view.id }"
-              :aria-current="activeView === view.id ? 'page' : undefined"
-              @click="selectWorkspaceView(view.id)"
-            >
-              <span class="workspace-nav-icon" aria-hidden="true">{{ view.icon }}</span>
-              <span>
-                <strong>{{ view.label }}</strong>
-                <small>{{ view.description }}</small>
-              </span>
-            </button>
-          </nav>
-          <div class="workspace-sidebar-note">
-            <span class="eyebrow">SAFETY</span>
-            <p>DevSage 负责平台能力，DevMind 负责个人知识问答。答案先读证据，写回必须经过预览和审批。</p>
-          </div>
-        </aside>
-
-        <div class="workspace-main">
-          <div class="workspace-view-heading">
-            <div>
-              <span class="eyebrow">{{ activeViewMeta.label }}</span>
-              <h2>{{ activeViewMeta.description }}</h2>
-            </div>
-            <span class="workspace-view-status">DevMind 个人模式 · 当前项目：{{ currentProject?.name ?? "等待项目" }}</span>
-          </div>
-
-          <div v-if="activeView === 'workspace'" class="workspace-query">
-          <div class="toolbar">
-        <label class="project-picker">
-          项目
-          <select v-model="selectedProjectId" @change="handleProjectChange" aria-label="选择项目">
-            <option v-for="project in projects" :key="project.project_id" :value="project.project_id">
-              {{ project.name }}
-            </option>
-          </select>
-        </label>
-        <label v-if="currentProject?.members.length" class="actor-picker">
-          角色
-          <select v-model="selectedActorId" @change="handleActorChange" aria-label="选择本地角色" :disabled="Boolean(healthDetails?.auth_enabled)">
-            <option v-for="member in currentProject.members" :key="member.actor_id" :value="member.actor_id">
-              {{ member.actor_id }} · {{ member.role }}
-            </option>
-          </select>
-        </label>
-        <span v-if="currentMember" class="capability-badge">
-          {{ currentMember.role }}：{{ currentMember.actions.length }} 项能力
-        </span>
-        <span v-if="currentProject?.read_only" class="readonly-badge">
-          外部只读 · {{ currentProject.source_kind === "obsidian_vault" ? "Obsidian Vault" : "只读源" }}
-        </span>
-        <span v-if="healthDetails?.auth_enabled" class="auth-badge">
-          已认证 · {{ authUsername || selectedActorId }}
-        </span>
-        <button v-if="healthDetails?.auth_enabled" type="button" class="secondary-button" @click="logout">
-          退出登录
-        </button>
-        <button type="button" @click="refreshIndex" :disabled="!canIndex() || isIndexing">
-          {{ isIndexing ? "索引中…" : "重新索引当前项目" }}
-        </button>
-        <span class="health-badge" :class="`health-${backendHealth}`" aria-live="polite">
-          后端：{{ backendHealth === "checking" ? "检查中" : backendHealth === "online" ? "在线" : "离线" }}
-        </span>
-        <span v-if="healthDetails" class="health-details">
-          {{ healthDetails.storage ?? "memory" }} · Embedding {{ healthDetails.embedding_provider ?? "unknown" }} · AI {{ healthDetails.answer_generation_model ?? "offline-rules" }} · Issue {{ healthDetails.external_issue_configured ? "已配置" : "未配置" }}
-        </span>
-        <span>{{ status }}</span>
-        <span v-if="indexSummary" class="index-count">{{ indexSummary }}</span>
-          </div>
-
-      <form class="search-box" @submit.prevent="search">
-        <input
-          v-model="query"
-          placeholder="例如：8080 端口被占用，应该怎么排查？"
-          aria-label="研发问题"
-        />
-        <button type="submit" :disabled="isLoading || isIndexing">
-          {{ isIndexing ? "索引中…" : isLoading ? "检索中…" : "开始排查" }}
-        </button>
-      </form>
-
-      <div v-if="isLoading" class="agent-progress" role="status" aria-live="polite">
-        <span class="agent-progress-spinner" aria-hidden="true"></span>
-        <span>{{ agentPhase || "Agent 正在处理…" }}</span>
-        <small>后端 SSE 已连接 · 已完成 {{ agentProgressSteps.length }} 个步骤</small>
-        <button type="button" class="secondary-button agent-cancel-button" @click="cancelAgentSearch">
-          取消任务
-        </button>
       </div>
+
+      <div>
+        <div class="rd-nav-group-label">工作区视图</div>
+        <nav class="rd-nav" aria-label="工作台页面">
+          <button
+            v-for="view in workspaceViews"
+            :key="view.id"
+            type="button"
+            class="rd-nav-item"
+            :class="{ active: activeView === view.id }"
+            :aria-current="activeView === view.id ? 'page' : undefined"
+            @click="selectWorkspaceView(view.id)"
+          >
+            <span class="rd-nav-icon" aria-hidden="true">{{ view.icon }}</span>
+            <span class="rd-nav-copy">
+              <strong>{{ view.label }}</strong>
+              <small>{{ view.description }}</small>
+            </span>
+          </button>
+        </nav>
+      </div>
+
+      <div class="rd-side-foot">
+        <span class="eyebrow">SAFETY BOUNDARY</span>
+        <p>DevSage 负责平台底座，DevMind 负责个人知识问答。答案先读证据，写回必须经过预览与审批。</p>
+      </div>
+    </aside>
+
+    <div class="rd-main">
+      <header class="rd-topbar">
+        <div class="rd-crumb">
+          <span>DevSage</span>
+          <span aria-hidden="true">›</span>
+          <b>{{ activeViewMeta.label }}</b>
+          <span class="phase-badge">DevMind · Agentic RAG</span>
+        </div>
+        <div class="rd-top-right">
+          <span class="health-badge" :class="`health-${backendHealth}`" aria-live="polite">
+            <i class="rd-dot" aria-hidden="true"></i>
+            <span>后端：{{ backendHealth === "checking" ? "检查中" : backendHealth === "online" ? "在线" : "离线" }}</span>
+          </span>
+          <span v-if="healthDetails?.auth_enabled" class="auth-badge">
+            已认证 · {{ authUsername || selectedActorId }}
+          </span>
+          <button v-if="healthDetails?.auth_enabled" type="button" class="secondary-button" @click="logout">
+            退出登录
+          </button>
+        </div>
+      </header>
+
+      <div class="rd-body">
+        <div class="rd-head-row">
+          <div>
+            <span class="eyebrow">{{ activeViewMeta.label }}</span>
+            <h1 class="rd-h1">{{ activeView === "workspace" ? "DevMind 研发助手" : activeViewMeta.label }}</h1>
+            <p class="rd-sub">
+              {{ activeView === "workspace"
+                ? "检索 Obsidian、项目文档、代码、Git 和 Issue，返回带直接引用的技术答案与可执行排查报告。"
+                : activeViewMeta.description }}
+            </p>
+          </div>
+          <span class="rd-head-meta">当前项目：{{ currentProject?.name ?? "等待连接" }}</span>
+        </div>
+
+        <div class="workspace-shell">
+          <div class="workspace-main">
+            <div v-if="activeView === 'workspace'" class="workspace-query">
+              <div class="toolbar-card">
+                <label class="project-picker">
+                  项目
+                  <select v-model="selectedProjectId" @change="handleProjectChange" aria-label="选择项目">
+                    <option v-for="project in projects" :key="project.project_id" :value="project.project_id">
+                      {{ project.name }}
+                    </option>
+                  </select>
+                </label>
+                <label v-if="currentProject?.members.length" class="actor-picker">
+                  角色
+                  <select v-model="selectedActorId" @change="handleActorChange" aria-label="选择本地角色" :disabled="Boolean(healthDetails?.auth_enabled)">
+                    <option v-for="member in currentProject.members" :key="member.actor_id" :value="member.actor_id">
+                      {{ member.actor_id }} · {{ member.role }}
+                    </option>
+                  </select>
+                </label>
+                <span v-if="currentMember" class="capability-badge">
+                  {{ currentMember.role }}：{{ currentMember.actions.length }} 项能力
+                </span>
+                <span v-if="currentProject?.read_only" class="readonly-badge">
+                  外部只读 · {{ currentProject.source_kind === "obsidian_vault" ? "Obsidian Vault" : "只读源" }}
+                </span>
+                <button type="button" class="rd-btn is-mint" @click="refreshIndex" :disabled="!canIndex() || isIndexing">
+                  {{ isIndexing ? "索引中…" : "重新索引当前项目" }}
+                </button>
+                <div class="toolbar-meta-row">
+                  <span v-if="healthDetails" class="health-details">
+                    {{ healthDetails.storage ?? "memory" }} · Embedding {{ healthDetails.embedding_provider ?? "unknown" }} · AI {{ healthDetails.answer_generation_model ?? "offline-rules" }} · Issue {{ healthDetails.external_issue_configured ? "已配置" : "未配置" }}
+                  </span>
+                  <span class="toolbar-status">{{ status }}</span>
+                  <span v-if="indexSummary" class="index-count">{{ indexSummary }}</span>
+                </div>
+              </div>
+
+              <form class="search-box" @submit.prevent="search">
+                <input
+                  v-model="query"
+                  placeholder="例如：8080 端口被占用，应该怎么排查？"
+                  aria-label="研发问题"
+                />
+                <button type="submit" :disabled="isLoading || isIndexing">
+                  {{ isIndexing ? "索引中…" : isLoading ? "检索中…" : "开始排查" }}
+                </button>
+              </form>
+
+              <div v-if="isLoading" class="sb-atp-wrap" role="status" aria-live="polite">
+                <div class="sb-atp">
+                  <div class="sb-atp-in">
+                    <span class="sb-atp-dot" aria-hidden="true"></span>
+                    <span class="sb-atp-text">{{ agentPhase || "Agent 正在检索与推演…" }}</span>
+                    <span class="sb-atp-meta">SSE · 已完成 {{ agentProgressSteps.length }} 步</span>
+                  </div>
+                </div>
+                <button type="button" class="secondary-button" @click="cancelAgentSearch">
+                  取消任务
+                </button>
+              </div>
 
       <div v-if="requestError" class="request-error" role="alert">
         <div>
@@ -1113,8 +1174,19 @@ onMounted(async () => {
       <section v-if="answer" class="results" aria-live="polite">
         <article class="answer-card">
           <div class="result-meta">
-            <strong>回答</strong>
-            <span>{{ categoryLabel(answer.category) }} · {{ answer.status }} · 项目 {{ answer.project_id ?? "兼容 source_root" }}</span>
+            <div class="result-meta-left">
+              <strong>回答</strong>
+              <span>{{ categoryLabel(answer.category) }} · {{ answer.status }} · 项目 {{ answer.project_id ?? "兼容 source_root" }}</span>
+            </div>
+            <button
+              type="button"
+              class="sb-copy-btn"
+              :class="{ 'is-ok': copiedKey === 'answer' }"
+              @click="copyText('answer', answer.answer)"
+            >
+              <span class="sb-copy-ic" aria-hidden="true">{{ copiedKey === 'answer' ? '✓' : '⧉' }}</span>
+              <span>{{ copiedKey === 'answer' ? '已复制' : '复制答案' }}</span>
+            </button>
           </div>
           <div class="generation-status" :class="`generation-${answer.generation_mode}`">
             {{ generationLabel(answer.generation_mode, answer.generation_model) }}
@@ -1127,7 +1199,20 @@ onMounted(async () => {
               <component v-else-if="block.type === 'list'" :is="block.ordered ? 'ol' : 'ul'">
                 <li v-for="(item, itemIndex) in block.items" :key="`answer-item-${index}-${itemIndex}`" v-html="item"></li>
               </component>
-              <pre v-else-if="block.type === 'code'"><code>{{ block.code }}</code></pre>
+              <div v-else-if="block.type === 'code'" class="code-block-wrap">
+                <div class="code-block-bar">
+                  <button
+                    type="button"
+                    class="sb-copy-btn is-dark"
+                    :class="{ 'is-ok': copiedKey === `answer-code-${index}` }"
+                    @click="copyText(`answer-code-${index}`, block.code)"
+                  >
+                    <span class="sb-copy-ic" aria-hidden="true">{{ copiedKey === `answer-code-${index}` ? '✓' : '⧉' }}</span>
+                    <span>{{ copiedKey === `answer-code-${index}` ? '已复制' : '复制代码' }}</span>
+                  </button>
+                </div>
+                <pre><code>{{ block.code }}</code></pre>
+              </div>
             </template>
           </div>
           <section v-if="keySteps.length" class="key-steps" aria-labelledby="key-steps-heading">
@@ -1233,7 +1318,20 @@ onMounted(async () => {
                   <component v-else-if="block.type === 'list'" :is="block.ordered ? 'ol' : 'ul'">
                     <li v-for="(item, itemIndex) in block.items" :key="`evidence-item-${index}-${itemIndex}`" v-html="item"></li>
                   </component>
-                  <pre v-else-if="block.type === 'code'"><code>{{ block.code }}</code></pre>
+                  <div v-else-if="block.type === 'code'" class="code-block-wrap">
+                    <div class="code-block-bar">
+                      <button
+                        type="button"
+                        class="sb-copy-btn is-dark"
+                        :class="{ 'is-ok': copiedKey === `ev-${evidence.citation}-${index}` }"
+                        @click="copyText(`ev-${evidence.citation}-${index}`, block.code)"
+                      >
+                        <span class="sb-copy-ic" aria-hidden="true">{{ copiedKey === `ev-${evidence.citation}-${index}` ? '✓' : '⧉' }}</span>
+                        <span>{{ copiedKey === `ev-${evidence.citation}-${index}` ? '已复制' : '复制代码' }}</span>
+                      </button>
+                    </div>
+                    <pre><code>{{ block.code }}</code></pre>
+                  </div>
                 </template>
               </div>
               <small class="matched-terms">匹配：{{ evidence.matched_terms.join("、") || "向量候选" }}</small>
@@ -1490,9 +1588,15 @@ onMounted(async () => {
             </div>
             <div v-else class="task-history-layout">
               <div class="task-record-list">
-                <article v-for="task in taskRecords" :key="task.task_id" class="task-record-card" :class="{ selected: selectedTask?.task_id === task.task_id }">
+                <article
+                  v-for="task in taskRecords"
+                  :key="task.task_id"
+                  class="task-record-card"
+                  :class="{ selected: selectedTask?.task_id === task.task_id }"
+                  @click="openTaskRecord(task.task_id)"
+                >
                   <div class="task-record-head">
-                    <label v-if="can('agent')" class="task-select-control">
+                    <label v-if="can('agent')" class="task-select-control" @click.stop>
                       <input v-model="selectedTaskIds" type="checkbox" :value="task.task_id" :aria-label="`选择任务 ${task.task_id}`">
                       <span>选择</span>
                     </label>
@@ -1506,9 +1610,9 @@ onMounted(async () => {
                     <span>{{ task.tool_calls }} 工具</span>
                     <span>{{ task.evidence_count }} 条证据</span>
                   </div>
-                  <div class="task-record-actions">
+                  <div class="task-record-actions" @click.stop>
                     <button type="button" class="secondary-button" @click="openTaskRecord(task.task_id)" :disabled="Boolean(taskActionId)">
-                      {{ taskActionId === task.task_id ? "打开中…" : "查看详情" }}
+                      {{ taskActionId === task.task_id ? "打开中…" : selectedTask?.task_id === task.task_id ? "正在查看" : "查看详情" }}
                     </button>
                     <button v-if="task.resumable && can('agent')" type="button" @click="resumeTaskRecord(task.task_id)" :disabled="Boolean(taskActionId)">
                       {{ taskActionId === task.task_id ? "恢复中…" : "恢复任务" }}
@@ -1519,8 +1623,19 @@ onMounted(async () => {
 
               <article v-if="selectedTask" class="task-detail-card">
                 <div class="result-meta">
-                  <strong>任务详情</strong>
-                  <span>{{ selectedTask.status }} · {{ selectedTask.task_id }}</span>
+                  <div class="result-meta-left">
+                    <strong>任务详情</strong>
+                    <span>{{ selectedTask.status }} · {{ selectedTask.task_id }}</span>
+                  </div>
+                  <button
+                    type="button"
+                    class="sb-copy-btn"
+                    :class="{ 'is-ok': copiedKey === `task-${selectedTask.task_id}` }"
+                    @click="copyText(`task-${selectedTask.task_id}`, selectedTask.answer)"
+                  >
+                    <span class="sb-copy-ic" aria-hidden="true">{{ copiedKey === `task-${selectedTask.task_id}` ? '✓' : '⧉' }}</span>
+                    <span>{{ copiedKey === `task-${selectedTask.task_id}` ? '已复制' : '复制答案' }}</span>
+                  </button>
                 </div>
                 <h3>{{ selectedTask.query }}</h3>
                 <div class="markdown-content task-detail-answer">
@@ -1531,7 +1646,20 @@ onMounted(async () => {
                     <component v-else-if="block.type === 'list'" :is="block.ordered ? 'ol' : 'ul'">
                       <li v-for="(item, itemIndex) in block.items" :key="`task-item-${index}-${itemIndex}`" v-html="item"></li>
                     </component>
-                    <pre v-else-if="block.type === 'code'"><code>{{ block.code }}</code></pre>
+                    <div v-else-if="block.type === 'code'" class="code-block-wrap">
+                      <div class="code-block-bar">
+                        <button
+                          type="button"
+                          class="sb-copy-btn is-dark"
+                          :class="{ 'is-ok': copiedKey === `task-code-${index}` }"
+                          @click="copyText(`task-code-${index}`, block.code)"
+                        >
+                          <span class="sb-copy-ic" aria-hidden="true">{{ copiedKey === `task-code-${index}` ? '✓' : '⧉' }}</span>
+                          <span>{{ copiedKey === `task-code-${index}` ? '已复制' : '复制代码' }}</span>
+                        </button>
+                      </div>
+                      <pre><code>{{ block.code }}</code></pre>
+                    </div>
                   </template>
                 </div>
                 <div v-if="selectedTask.citations.length" class="task-detail-section">
@@ -1549,6 +1677,22 @@ onMounted(async () => {
                     </li>
                   </ol>
                 </details>
+              </article>
+
+              <article v-else class="task-detail-card task-detail-empty" aria-live="polite">
+                <span class="eyebrow">TASK DETAIL</span>
+                <h3>{{ taskActionId ? "正在读取任务详情…" : "选择左侧任务查看详情" }}</h3>
+                <p>当前共加载 {{ taskRecords.length }} 条历史排查记录。点击左侧任意卡片或「查看详情」，即可在此查看完整答案、引用证据与 Agent 执行轨迹。</p>
+                <div class="task-record-actions">
+                  <button
+                    type="button"
+                    class="rd-btn is-pri"
+                    :disabled="Boolean(taskActionId) || !taskRecords.length"
+                    @click="taskRecords.length && openTaskRecord(taskRecords[0].task_id)"
+                  >
+                    {{ taskActionId ? "读取中…" : "打开最新一条任务" }}
+                  </button>
+                </div>
               </article>
             </div>
           </section>
@@ -1663,7 +1807,7 @@ onMounted(async () => {
           </div>
         </div>
 
-        <aside class="workspace-inspector" aria-label="当前项目上下文">
+        <aside class="rd-insp" aria-label="当前项目上下文">
           <div class="context-card">
             <div class="context-card-heading">
               <div>
@@ -1715,419 +1859,8 @@ onMounted(async () => {
             <p>知识笔记、代码变更和外部 Issue 都必须先预览，再由具备权限的角色审批。</p>
           </div>
         </aside>
+        </div>
       </div>
-    </section>
-  </main>
+    </div>
+  </div>
 </template>
-
-<style>
-:root {
-  color: #172033;
-  background: #eef3f8;
-  font-family: Inter, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
-}
-
-body { margin: 0; }
-
-.page-shell {
-  min-height: 100vh;
-  display: grid;
-  place-items: center;
-  padding: 24px;
-  box-sizing: border-box;
-}
-
-.hero-card {
-  width: min(1440px, 100%);
-  padding: clamp(24px, 5vw, 48px);
-  border: 1px solid #d7e0ea;
-  border-radius: 24px;
-  background: #ffffff;
-  box-shadow: 0 20px 60px rgba(42, 67, 101, 0.12);
-}
-
-.workspace-layout {
-  display: grid;
-  grid-template-columns: 188px minmax(0, 1fr) 280px;
-  gap: 20px;
-  align-items: start;
-  margin-top: 28px;
-}
-
-.workspace-sidebar,
-.workspace-inspector {
-  position: sticky;
-  top: 18px;
-  display: grid;
-  gap: 14px;
-}
-
-.workspace-sidebar {
-  padding: 14px;
-  border: 1px solid #dbe4ee;
-  border-radius: 16px;
-  background: #f7faff;
-}
-
-.workspace-sidebar-heading,
-.context-card-heading {
-  display: flex;
-  align-items: flex-start;
-  justify-content: space-between;
-  gap: 10px;
-}
-
-.workspace-sidebar-heading {
-  display: grid;
-  gap: 4px;
-  padding: 4px 6px 10px;
-}
-
-.workspace-sidebar-heading strong { color: #1d3555; font-size: 1.05rem; }
-.workspace-nav { display: grid; gap: 6px; }
-.workspace-nav button {
-  display: flex;
-  align-items: flex-start;
-  gap: 9px;
-  width: 100%;
-  padding: 9px 8px;
-  border: 1px solid transparent;
-  border-radius: 11px;
-  color: #526176;
-  background: transparent;
-  text-align: left;
-}
-.workspace-nav button:hover,
-.workspace-nav button.active {
-  border-color: #c5d9ed;
-  color: #1d568b;
-  background: #eaf4fc;
-}
-.workspace-nav button > span:last-child { display: grid; gap: 2px; min-width: 0; }
-.workspace-nav strong { font-size: 0.86rem; }
-.workspace-nav small { color: #7890aa; font-size: 0.7rem; line-height: 1.35; }
-.workspace-nav-icon {
-  display: inline-flex;
-  flex: 0 0 auto;
-  width: 22px;
-  height: 22px;
-  align-items: center;
-  justify-content: center;
-  border-radius: 7px;
-  color: #4674a8;
-  background: #dcecf9;
-  font-size: 0.78rem;
-  font-weight: 800;
-}
-.workspace-sidebar-note {
-  margin-top: 8px;
-  padding: 10px;
-  border-top: 1px solid #dbe4ee;
-  color: #68788d;
-  font-size: 0.76rem;
-  line-height: 1.5;
-}
-.workspace-sidebar-note p { margin: 6px 0 0; }
-.workspace-main { min-width: 0; }
-.workspace-view-heading {
-  display: flex;
-  align-items: end;
-  justify-content: space-between;
-  gap: 12px;
-  margin-bottom: 12px;
-}
-.workspace-view-heading h2 { margin: 4px 0 0; color: #1d3555; font-size: 1.35rem; }
-.workspace-view-status { max-width: 45%; overflow-wrap: anywhere; color: #7890aa; font-size: 0.8rem; text-align: right; }
-.workspace-query { min-width: 0; }
-.workspace-placeholder {
-  min-height: 390px;
-  padding: 28px;
-  border: 1px dashed #b8cde3;
-  border-radius: 16px;
-  background: linear-gradient(135deg, #f8fbff, #f1f6fb);
-}
-.workspace-placeholder h3 { margin: 8px 0; color: #1d3555; font-size: 1.45rem; }
-.workspace-placeholder > p { max-width: 680px; color: #526176; line-height: 1.7; }
-.settings-page { display: grid; gap: 14px; }
-.settings-hero { display: flex; align-items: flex-start; justify-content: space-between; gap: 16px; padding: 20px; border: 1px solid #c8d8ec; border-radius: 16px; background: linear-gradient(135deg, #f7fbff, #eef6fc); }
-.settings-hero h3 { margin: 6px 0; color: #1d3555; font-size: 1.35rem; }
-.settings-hero p { margin: 0; color: #526176; line-height: 1.55; }
-.settings-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px; }
-.settings-card { display: grid; gap: 9px; padding: 18px; border: 1px solid #d7e3ef; border-radius: 14px; background: #ffffff; }
-.settings-card-wide { grid-column: 1 / -1; }
-.settings-card h4 { margin: 0; color: #1d3555; font-size: 1.05rem; }
-.settings-facts { display: grid; gap: 8px; margin: 0; }
-.settings-facts div { display: flex; justify-content: space-between; gap: 16px; padding-bottom: 7px; border-bottom: 1px solid #edf2f7; }
-.settings-facts dt { color: #7890aa; }
-.settings-facts dd { margin: 0; color: #294a70; font-weight: 700; text-align: right; overflow-wrap: anywhere; }
-.settings-note { margin: 2px 0 0; color: #68788d; font-size: 0.84rem; line-height: 1.6; }
-.member-list { display: grid; gap: 8px; }
-.member-row { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 10px 12px; border-radius: 10px; background: #f7faff; }
-.member-row > div { display: grid; gap: 3px; }
-.member-row strong { color: #294a70; overflow-wrap: anywhere; }
-.member-row small, .member-action-count { color: #7890aa; font-size: 0.78rem; }
-.member-action-count { white-space: nowrap; }
-.settings-action-list { margin: 2px 0 0; }
-.audit-status-row { display: flex; gap: 8px; flex-wrap: wrap; }
-.task-history-page { display: grid; gap: 16px; }
-.task-history-toolbar { display: flex; align-items: flex-start; justify-content: space-between; gap: 16px; padding: 20px; border: 1px solid #d7e3ef; border-radius: 16px; background: #f8fbff; }
-.task-history-toolbar h3 { margin: 6px 0 4px; color: #1d3555; font-size: 1.25rem; }
-.task-history-toolbar p { margin: 0; color: #68788d; line-height: 1.5; }
-.task-filter-bar, .task-batch-toolbar { display: flex; align-items: center; flex-wrap: wrap; gap: 10px; padding: 12px 14px; border: 1px solid #d7e3ef; border-radius: 12px; background: #ffffff; color: #526176; font-size: 0.84rem; }
-.task-filter-bar label { display: inline-flex; align-items: center; gap: 7px; font-weight: 700; }
-.task-filter-bar select { padding: 7px 9px; font-size: 0.82rem; }
-.task-filter-count { margin-left: auto; color: #7890aa; }
-.task-batch-toolbar { background: #f8fbff; }
-.task-batch-toolbar > span { color: #68788d; }
-.task-batch-status { flex: 1 1 260px; color: #315e8c !important; overflow-wrap: anywhere; }
-.task-state-card { display: grid; gap: 8px; justify-items: start; padding: 24px; border: 1px dashed #b8cde3; border-radius: 14px; color: #526176; background: #fbfdff; line-height: 1.5; }
-.task-state-card strong { color: #1d3555; }
-.task-state-error { border-color: #e0a0a0; color: #8b3030; background: #fff5f5; }
-.task-history-layout { display: grid; grid-template-columns: minmax(240px, 0.9fr) minmax(0, 1.35fr); align-items: start; gap: 16px; }
-.task-record-list { display: grid; gap: 10px; }
-.task-record-card { display: grid; gap: 9px; padding: 15px; border: 1px solid #d7e3ef; border-radius: 14px; background: #ffffff; }
-.task-record-card.selected { border-color: #6d9dcc; box-shadow: 0 0 0 3px #e8f2fc; }
-.task-record-head, .task-record-meta, .task-record-actions { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; }
-.task-record-head { justify-content: space-between; color: #7890aa; }
-.task-select-control { display: inline-flex; align-items: center; gap: 5px; margin-right: auto; color: #526176; font-size: 0.78rem; font-weight: 700; }
-.task-select-control input { flex: 0 0 auto; width: 15px; height: 15px; margin: 0; }
-.task-record-card > strong { color: #26384f; line-height: 1.45; }
-.task-record-id { color: #7890aa; overflow-wrap: anywhere; }
-.task-record-meta { color: #68788d; font-size: 0.8rem; }
-.task-record-actions { margin-top: 2px; }
-.task-record-actions button { padding: 7px 10px; font-size: 0.82rem; }
-.task-status { display: inline-flex; padding: 4px 8px; border-radius: 999px; color: #315e8c; background: #e8f2fc; font-size: 0.75rem; font-weight: 700; }
-.task-status-completed { color: #276749; background: #e8f7ee; }
-.task-status-insufficient_evidence, .task-status-cancelled { color: #765b00; background: #fff4c2; }
-.task-status-failed { color: #9b2c2c; background: #fff0f0; }
-.task-detail-card { display: grid; gap: 14px; padding: 20px; border: 1px solid #c8d8ec; border-radius: 16px; background: #ffffff; }
-.task-detail-card h3 { margin: 0; color: #1d3555; line-height: 1.4; }
-.task-detail-answer { max-height: 360px; overflow: auto; }
-.task-detail-section { display: grid; gap: 7px; padding-top: 12px; border-top: 1px solid #e2eaf2; }
-.task-detail-section ul { margin: 0; padding-left: 20px; }
-.task-detail-section li { color: #526176; overflow-wrap: anywhere; }
-.placeholder-grid { display: grid; gap: 10px; margin-top: 24px; }
-.placeholder-grid article {
-  display: flex;
-  align-items: flex-start;
-  gap: 10px;
-  padding: 13px 14px;
-  border: 1px solid #d7e3ef;
-  border-radius: 12px;
-  background: #ffffff;
-}
-.placeholder-grid article p { margin: 4px 0 0; color: #68788d; font-size: 0.86rem; line-height: 1.5; overflow-wrap: anywhere; }
-.placeholder-icon {
-  display: inline-flex;
-  flex: 0 0 auto;
-  width: 24px;
-  height: 24px;
-  align-items: center;
-  justify-content: center;
-  border-radius: 8px;
-  color: #315e8c;
-  background: #dcecf9;
-  font-weight: 800;
-}
-.context-card {
-  padding: 16px;
-  border: 1px solid #dbe4ee;
-  border-radius: 16px;
-  background: #fbfdff;
-}
-.context-card h2 { margin: 4px 0 0; color: #1d3555; font-size: 1.02rem; }
-.context-card p { margin: 10px 0 0; color: #68788d; font-size: 0.82rem; line-height: 1.55; }
-.context-facts { display: grid; gap: 10px; margin: 16px 0 0; }
-.context-facts div { display: grid; gap: 3px; }
-.context-facts dt { color: #8b98a8; font-size: 0.72rem; }
-.context-facts dd { margin: 0; color: #405673; font-size: 0.82rem; font-weight: 700; overflow-wrap: anywhere; }
-.context-stat { display: block; margin-top: 14px; color: #1d568b; font-size: 2rem; line-height: 1; }
-.context-source-list { display: grid; gap: 6px; margin-top: 12px; }
-.context-source-list span { padding: 7px 8px; border-radius: 8px; color: #526176; background: #f0f6fb; font: 0.72rem/1.4 "SFMono-Regular", Consolas, monospace; overflow-wrap: anywhere; }
-.context-safety-card { border-color: #d6c38e; background: #fffaf0; }
-.context-safety-card .eyebrow { color: #8a6421; }
-
-.brand-row, .toolbar, .search-box, .result-meta {
-  display: flex;
-  gap: 12px;
-  align-items: center;
-}
-
-.brand-row { justify-content: space-between; }
-.eyebrow { color: #4674a8; font-size: 0.85rem; font-weight: 700; letter-spacing: 0.12em; text-transform: uppercase; }
-.phase-badge { color: #276749; background: #e8f7ee; border-radius: 999px; padding: 6px 10px; font-size: 0.78rem; font-weight: 700; }
-h1 { margin: 12px 0; font-size: clamp(2rem, 5vw, 3.6rem); line-height: 1.05; }
-.summary { color: #526176; font-size: 1.08rem; line-height: 1.7; }
-.login-card { margin: 24px 0; padding: 18px; border: 1px solid #c8d8ec; border-radius: 16px; background: #f5f9ff; }
-.login-card-heading { display: grid; gap: 4px; }
-.login-card-heading strong { color: #1d3555; font-size: 1.15rem; }
-.login-card p { color: #526176; line-height: 1.5; }
-
-.toolbar { margin: 28px 0 16px; color: #526176; font-size: 0.9rem; flex-wrap: wrap; }
-.project-picker, .actor-picker { display: flex; align-items: center; gap: 8px; font-weight: 600; }
-select { border: 1px solid #cbd6e2; border-radius: 10px; padding: 10px 12px; color: #26384f; background: #ffffff; font: inherit; }
-.index-count { margin-left: auto; color: #7890aa; }
-.capability-badge { border-radius: 999px; padding: 5px 9px; color: #5b4b82; background: #f0ebff; font-weight: 700; }
-.readonly-badge { border-radius: 999px; padding: 5px 9px; color: #315e8c; background: #e3f0fb; font-weight: 700; }
-.auth-badge { border-radius: 999px; padding: 5px 9px; color: #24664b; background: #e7f6ee; font-weight: 700; }
-.secondary-button { color: #416b98; background: #edf4fb; border: 1px solid #c7d9eb; }
-.request-error { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-top: 12px; padding: 12px 14px; border: 1px solid #e0a0a0; border-radius: 12px; color: #8b3030; background: #fff1f1; line-height: 1.5; }
-.request-error div { display: grid; gap: 2px; }
-.request-error span { font-size: 0.88rem; overflow-wrap: anywhere; }
-.agent-progress { display: flex; align-items: center; gap: 10px; margin-top: 12px; padding: 10px 12px; border: 1px solid #c8d8ec; border-radius: 10px; color: #315e8c; background: #f4f8fd; line-height: 1.45; }
-.agent-progress small { margin-left: auto; color: #7890aa; }
-.agent-cancel-button { flex: 0 0 auto; padding: 7px 10px; }
-.agent-progress-spinner { width: 13px; height: 13px; flex: 0 0 auto; border: 2px solid #b9d0e6; border-top-color: #326aa5; border-radius: 50%; animation: agent-progress-spin 0.8s linear infinite; }
-@keyframes agent-progress-spin { to { transform: rotate(360deg); } }
-.project-mismatch { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-top: 12px; padding: 12px 14px; border: 1px solid #e4c46d; border-radius: 12px; color: #6e5520; background: #fff8df; line-height: 1.5; }
-.project-mismatch div { display: grid; gap: 2px; }
-.project-mismatch span { font-size: 0.88rem; }
-.health-badge { border-radius: 999px; padding: 5px 9px; font-weight: 700; }
-.health-checking { color: #765b00; background: #fff4c2; }
-.health-online { color: #276749; background: #e8f7ee; }
-.health-offline { color: #9b2c2c; background: #fff0f0; }
-.health-details { color: #7890aa; font-size: 0.82rem; }
-button { border: 0; border-radius: 10px; padding: 10px 14px; color: #ffffff; background: #326aa5; cursor: pointer; font: inherit; font-weight: 600; }
-button:disabled { cursor: wait; opacity: 0.6; }
-input { flex: 1; min-width: 0; border: 1px solid #cbd6e2; border-radius: 10px; padding: 12px 14px; font: inherit; }
-.example-prompts { margin: 12px 0 4px; }
-.example-prompts-heading { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 8px; color: #416b98; font-size: 0.86rem; }
-.example-prompts-heading span { color: #7890aa; font-size: 0.78rem; }
-.example-group-list { display: grid; gap: 10px; }
-.example-group { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
-.example-group-label { display: inline-flex; align-items: center; gap: 6px; min-width: 92px; color: #526176; font-size: 0.8rem; font-weight: 700; }
-.example-group-icon { display: inline-flex; width: 22px; height: 22px; align-items: center; justify-content: center; border-radius: 7px; font-size: 0.72rem; font-weight: 800; }
-.example-group-icon-troubleshooting { color: #8b5a18; background: #fff0c7; }
-.example-group-icon-code { color: #315e8c; background: #dcecf9; }
-.example-group-icon-auth { color: #276749; background: #e0f4e8; }
-.example-group-icon-vault { color: #6b4e8f; background: #efe6fb; }
-.prompt-chip-row { display: flex; flex: 1; min-width: 0; gap: 8px; flex-wrap: wrap; }
-.prompt-chip { padding: 8px 11px; border: 1px solid #cbdbea; border-radius: 999px; color: #416b98; background: #f1f6fb; font-size: 0.84rem; text-align: left; }
-.prompt-chip:hover { border-color: #8bb5d8; background: #e5f0fa; }
-.vault-project-card { margin-top: 14px; padding: 16px 18px; border: 1px solid #cbbbe2; border-radius: 14px; background: linear-gradient(135deg, #fbf8ff, #f2edfb); }
-.vault-project-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
-.vault-project-head h2 { margin: 5px 0 0; color: #4e3c70; font-size: 1.15rem; }
-.vault-project-card p { margin: 10px 0; color: #665b7d; line-height: 1.55; }
-.vault-project-facts { display: flex; gap: 8px; flex-wrap: wrap; color: #6c5b86; font-size: 0.8rem; }
-.vault-project-facts span { padding: 5px 8px; border-radius: 8px; background: rgba(255,255,255,0.72); }
-.results { display: grid; gap: 12px; margin-top: 24px; }
-.result-card, .answer-card, .report-card { padding: 18px; border-radius: 14px; }
-.result-card { border: 1px solid #d7e0ea; background: #f8fbfd; }
-.answer-card { border: 1px solid #8bb5d8; background: #eef7ff; }
-.feedback-card { padding: 16px 18px; border: 1px solid #c8d8ec; border-radius: 14px; background: #f8fbff; }
-.feedback-actions, .feedback-submit-row { display: flex; gap: 9px; flex-wrap: wrap; margin-top: 12px; }
-.feedback-actions .feedback-selected { color: #ffffff; border-color: #315e8c; background: #315e8c; }
-.feedback-fieldset { display: grid; gap: 7px; margin: 14px 0 0; padding: 10px 12px; border: 1px solid #d7e3ef; border-radius: 10px; }
-.feedback-fieldset legend { padding: 0 5px; color: #526176; font-size: 0.86rem; font-weight: 700; }
-.feedback-citation-option { display: flex; align-items: flex-start; gap: 8px; color: #526176; font-size: 0.84rem; line-height: 1.45; }
-.feedback-citation-option input { flex: 0 0 auto; width: 15px; height: 15px; margin: 3px 0 0; }
-.feedback-submit-row button { background: #315e8c; }
-.feedback-status { display: block; margin-top: 10px; color: #416b98; line-height: 1.5; }
-.report-card { border: 1px solid #b9d8c5; background: #f3fbf5; }
-.writeback-card { border: 1px solid #d6c38e; background: #fffaf0; }
-.code-writeback-card { border: 1px solid #c5b6dd; background: #faf7ff; }
-.issue-writeback-card { border: 1px solid #b7c9e5; background: #f4f8ff; }
-.result-meta { justify-content: space-between; flex-wrap: wrap; color: #416b98; font-size: 0.85rem; }
-.result-card p, .report-card p { white-space: pre-wrap; line-height: 1.6; }
-.markdown-content { color: #24354d; line-height: 1.75; }
-.markdown-content p { margin: 10px 0; }
-.markdown-content h3, .markdown-content h4 { margin: 16px 0 8px; color: #1d3555; }
-.markdown-content h3:first-child, .markdown-content h4:first-child { margin-top: 0; }
-.markdown-content ul, .markdown-content ol { margin: 10px 0; padding-left: 24px; }
-.markdown-content li { margin: 5px 0; }
-.markdown-content blockquote { margin: 12px 0; padding: 8px 14px; border-left: 3px solid #76a4cc; color: #526176; background: rgba(255,255,255,0.55); }
-.markdown-content code { padding: 2px 5px; border-radius: 5px; color: #6e3c12; background: #fff0d5; font: 0.9em/1.4 "SFMono-Regular", Consolas, monospace; }
-.markdown-content pre { margin: 14px 0; overflow-x: auto; padding: 14px 16px; border-radius: 10px; background: #172033; color: #edf4ff; white-space: pre; font: 0.86rem/1.6 "SFMono-Regular", Consolas, monospace; }
-.markdown-content pre code { padding: 0; color: inherit; background: transparent; }
-.markdown-content a { color: #1f65a6; }
-.answer-markdown { font-size: 1.05rem; }
-.answer-card { padding: 22px; box-shadow: 0 10px 28px rgba(49, 94, 140, 0.08); }
-.answer-card > .result-meta strong { color: #1d568b; font-size: 1rem; }
-.generation-status { display: inline-flex; width: fit-content; margin: 12px 0 2px; padding: 5px 9px; border-radius: 999px; font-size: 0.78rem; font-weight: 700; }
-.generation-ai { color: #276749; background: #e1f5e9; }
-.generation-offline_rules { color: #315e8c; background: #dcecf9; }
-.generation-offline_fallback { color: #8a5b16; background: #fff0c7; }
-.generation-guarded { color: #8b3a3a; background: #ffe3e3; }
-.generation-warning { display: block; margin-top: 8px; color: #8a5b16; line-height: 1.5; }
-.key-steps { margin-top: 20px; padding-top: 16px; border-top: 1px solid #c8deef; }
-.subsection-heading { display: flex; align-items: baseline; gap: 10px; }
-.subsection-heading .eyebrow { margin: 0; font-size: 0.7rem; }
-.subsection-heading h3 { margin: 0; color: #1d3555; font-size: 1rem; }
-.key-step-list { display: grid; gap: 8px; margin: 12px 0 0; padding: 0; list-style: none; }
-.key-step-list li { display: flex; align-items: flex-start; gap: 10px; margin: 0; padding: 10px 12px; border-radius: 10px; color: #405673; background: rgba(255,255,255,0.72); line-height: 1.55; }
-.key-step-number { display: inline-flex; flex: 0 0 auto; width: 22px; height: 22px; align-items: center; justify-content: center; border-radius: 50%; color: #ffffff; background: #4e83b5; font-size: 0.78rem; font-weight: 800; }
-.warning { display: block; color: #9a6700; margin-bottom: 8px; }
-.execution-details { margin-top: 16px; border-top: 1px solid #c8deef; padding-top: 12px; color: #526176; font-size: 0.88rem; }
-.execution-details summary { cursor: pointer; color: #416b98; font-weight: 700; }
-.tool-tags { display: flex; gap: 8px; flex-wrap: wrap; margin: 12px 0 8px; }
-.tool-tag, .source-kind { display: inline-flex; width: fit-content; border-radius: 999px; padding: 4px 8px; color: #315e8c; background: #dcecf9; font-size: 0.78rem; font-weight: 700; }
-.agent-steps { margin: 14px 0 0; padding-left: 20px; color: #526176; font-size: 0.88rem; line-height: 1.7; }
-.finding { margin-top: 14px; padding-top: 10px; border-top: 1px solid #d6eadb; }
-.finding ul, .next-steps ol { margin-bottom: 0; padding-left: 20px; line-height: 1.6; }
-.next-steps { margin-top: 16px; }
-.approval-hint { color: #665b7d; line-height: 1.5; }
-.writeback-hint { margin: 10px 0; color: #76652b; font-size: 0.88rem; line-height: 1.5; }
-.field-help { color: #8b98a8; font-size: 0.78rem; font-weight: 400; }
-.locked-state { margin: 14px 0; padding: 12px 14px; border-radius: 10px; color: #6e5b2a; background: #fff7dc; line-height: 1.5; }
-.locked-writeback-card { padding: 14px 16px; border: 1px dashed #b7c9e5; border-radius: 14px; color: #526176; background: #f7faff; }
-.locked-writeback-card summary { cursor: pointer; font-weight: 700; color: #416b98; }
-.status-pill { border-radius: 999px; padding: 4px 8px; color: #315e8c; background: #dcecf9; font-size: 0.78rem; font-weight: 700; }
-.issue-preview-summary { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; margin-top: 12px; color: #526176; font-size: 0.88rem; }
-.issue-preview-summary a { color: #1f65a6; font-weight: 700; }
-.field-label { display: grid; gap: 6px; margin-top: 12px; color: #526176; font-size: 0.88rem; font-weight: 600; }
-.field-label textarea { resize: vertical; border: 1px solid #cbd6e2; border-radius: 10px; padding: 12px 14px; font: inherit; line-height: 1.5; }
-.writeback-actions { display: flex; gap: 10px; flex-wrap: wrap; margin-top: 14px; }
-.writeback-actions button:last-child { background: #8a6421; }
-.writeback-status { display: block; margin-top: 10px; color: #6a541d; }
-.diff-summary { margin-top: 14px; }
-.diff-summary pre { max-height: 240px; overflow: auto; padding: 12px; border-radius: 10px; background: #29261f; color: #f8edc7; white-space: pre-wrap; font: 0.82rem/1.5 "SFMono-Regular", Consolas, monospace; }
-.empty-state { color: #6c7b8f; text-align: center; }
-.evidence-section { margin-top: 4px; padding-top: 4px; }
-.section-heading { display: flex; align-items: end; justify-content: space-between; gap: 12px; margin: 18px 0 10px; color: #6c7b8f; }
-.section-heading h2 { margin: 3px 0 0; color: #1d3555; font-size: 1.35rem; }
-.section-heading .eyebrow { margin: 0; font-size: 0.72rem; }
-.evidence-grid { display: grid; grid-template-columns: minmax(0, 1fr); gap: 12px; }
-.evidence-card { min-width: 0; padding: 16px; border: 1px solid #d7e0ea; border-radius: 14px; background: #f8fbfd; }
-.evidence-card-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
-.evidence-score { color: #6b7f95; font: 0.8rem "SFMono-Regular", Consolas, monospace; }
-.evidence-path { display: block; margin-top: 12px; color: #294a70; overflow-wrap: anywhere; }
-.evidence-citation { display: block; margin-top: 4px; color: #7890aa; }
-.evidence-markdown { margin-top: 10px; font-size: 0.92rem; }
-.evidence-markdown pre { max-height: 220px; }
-.matched-terms { display: block; margin-top: 12px; color: #7890aa; }
-li { margin: 8px 0; line-height: 1.5; }
-
-@media (max-width: 1120px) {
-  .workspace-layout { grid-template-columns: 176px minmax(0, 1fr); }
-  .workspace-inspector { grid-column: 2; position: static; grid-template-columns: repeat(3, minmax(0, 1fr)); }
-}
-
-@media (max-width: 760px) {
-  .page-shell { padding: 12px; }
-  .hero-card { padding: 22px 18px; border-radius: 18px; }
-  .workspace-layout { grid-template-columns: 1fr; gap: 14px; }
-  .workspace-sidebar, .workspace-inspector { position: static; grid-column: auto; }
-  .workspace-nav { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-  .workspace-inspector { grid-template-columns: 1fr; }
-  .workspace-view-heading { align-items: flex-start; flex-direction: column; }
-  .workspace-view-status { max-width: 100%; text-align: left; }
-  .workspace-placeholder { min-height: 0; padding: 20px; }
-  .task-history-layout { grid-template-columns: 1fr; }
-  .settings-grid { grid-template-columns: 1fr; }
-  .settings-card-wide { grid-column: auto; }
-}
-
-@media (max-width: 640px) {
-  .search-box { align-items: stretch; flex-direction: column; }
-  .search-box button { width: 100%; }
-  .request-error { align-items: stretch; flex-direction: column; }
-  .task-history-toolbar { align-items: stretch; flex-direction: column; }
-  .agent-progress { align-items: flex-start; flex-wrap: wrap; }
-  .agent-progress small { width: 100%; margin-left: 23px; }
-  .agent-cancel-button { margin-left: 23px; }
-  .project-mismatch { align-items: stretch; flex-direction: column; }
-  .index-count { margin-left: 0; width: 100%; }
-  .evidence-grid { grid-template-columns: 1fr; }
-  .section-heading { align-items: start; flex-direction: column; }
-}
-</style>
