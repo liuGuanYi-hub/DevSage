@@ -10,7 +10,9 @@ DevSage 是基于 Agentic RAG 的研发知识平台；DevMind 是当前运行在
 
 ## 🖼️ 界面预览
 
-![答案反馈与引用纠错](docs/assets/feedback-loop-fixed.png)
+| DevMind 研发排查工作台 | 答案反馈与引用纠错闭环 |
+| :---: | :---: |
+| ![DevSage 研发知识工作台](docs/assets/relaydesk-workbench.png) | ![答案反馈与引用纠错](docs/assets/feedback-loop-fixed.png) |
 
 ---
 
